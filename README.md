@@ -22,8 +22,9 @@ This is `dgherman/your_spotify`, a direct fork of [`Yooooomi/your_spotify`](http
 | Area | Change | Files |
 |------|--------|-------|
 | Polling | `LOOP_INTERVAL_MS` env var to configure poll-cycle interval (default 10min, upstream is 2min hard-coded) | `apps/server/src/spotify/looper.ts`, `apps/server/src/tools/env.ts` |
-| Rate limiting | `SpotifyRateLimitError` + retry-after parsing in `retryPromise`; bubbles up on 429 instead of hammering 10 retries | `apps/server/src/tools/misc.ts` |
+| Rate limiting | `SpotifyRateLimitError` + retry-after parsing in `retryPromise`; bubbles up on 429 as an outer safety net layered over the shared interceptor (unbounded per-item retry for sustained limiting) | `apps/server/src/tools/misc.ts` |
 | Rate limiting | Polling pauses for retry-after + 60s buffer when Spotify returns 429 | `apps/server/src/spotify/looper.ts` |
+| Rate limiting | Importers (`privacy`, `full_privacy`) catch `SpotifyRateLimitError` and retry the item across rate-limit windows — survives multi-hour limited imports | `apps/server/src/tools/importers/privacy.ts`, `apps/server/src/tools/importers/full_privacy.ts` |
 | Import resilience | 403/404/429 tolerance in singular and batch Spotify getters — skip failing items instead of failing the whole import | `apps/server/src/tools/apis/spotifyApi.ts` |
 | Import resilience | Spotify batch endpoints (`/v1/albums`, `/v1/artists`, `/v1/tracks`) used during full-privacy import to reduce 429s | `apps/server/src/tools/apis/spotifyApi.ts`, `apps/server/src/tools/importers/full_privacy.ts` |
 | Import resilience | `/v1/search` path for full-privacy import lookups + summary stats at end of run | `apps/server/src/tools/importers/full_privacy.ts` |
@@ -42,7 +43,7 @@ This is `dgherman/your_spotify`, a direct fork of [`Yooooomi/your_spotify`](http
 
 | Area | Upstream | Fork |
 |------|----------|------|
-| Per-request throttle | `SPOTIFY_API_DELAY_MS` env var (default 2000ms) via `PromiseQueue` | Same env var (synced in); fork **stacks** it with `LOOP_INTERVAL_MS` + retry-after handling for layered protection |
+| Rate-limit client | `RetryAfterAwareAxiosClient` axios interceptor as the *sole* rate-limit mechanism (paces off `Retry-After`, one in-band 429 retry). Dropped `SPOTIFY_API_DELAY_MS` + `PromiseQueue` | Same interceptor adopted (upstream `4a48e06`), but layered **under** the fork's `SpotifyRateLimitError`/`retryPromise` safety net + importer per-item retry + `LOOP_INTERVAL_MS` cadence |
 
 ---
 
@@ -135,7 +136,6 @@ You can follow the instructions [here](https://github.com/Yooooomi/your_spotify/
 | MONGO_NO_ADMIN_RIGHTS | false | Do not ask for admin right on the Mongo database |
 | PORT                  | 8080 | The port of the server, **do not** modify if you're using docker |
 | FRAME_ANCESTORS       | _not defined_ | Sites allowed to frame the website, comma separated list of URLs (`i-want-a-security-vulnerability-and-want-to-allow-all-frame-ancestors` to allow every website) |
-| SPOTIFY_API_DELAY_MS   | 2000 | Minimum delay in milliseconds between each spotify request. Can help with hitting 429 when importing data |
 
 ## Advanced CORS settings
 
