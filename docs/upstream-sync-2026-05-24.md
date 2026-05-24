@@ -78,6 +78,17 @@ Two root causes, both from the initial adoption: (a) removing the proactive thro
 - `SPOTIFY_API_DELAY_MS` env var **re-instated** (`tools/env.ts`, default 2000ms) — now the proactive spacing knob, enforced in `RetryAfterAwareAxiosClient` rather than the deleted `PromiseQueue`.
 - Verified via numeric simulation of the static decision math: `Retry-After: 70918` → not stored, no in-band retry, next-request block 0ms (spacing only); `Retry-After: 5` → in-band retry, ~6s bounded; back-to-back fresh requests spaced 2s. Max single-request block = spacing + 60s, never hours.
 
+### 4. Move heavy DB maintenance out of the blocking migrate phase (fork-only)
+
+Follow-up to the freeze: the root *amplifier* was that `Database.startup()` ran inside the `--migrate` process (`run.sh` runs `node index.js --migrate` then the server, with `set -e`) and bundled two heavy, non-schema jobs alongside the schema check — `fixMissingTrackData` (hundreds of Spotify calls) and `deletePossibleDuplicates` (full per-user scan). A slow backfill or a ban there blocks the server from ever starting, and `startup()` re-ran the backfill on **every boot** (it is not migration-tracked).
+
+| Fork Commit | Description |
+|-------------|-------------|
+| `37c63f1` | `startup()` now runs only `detectUpgrade()` (fast schema check, still gates migrations); new `backgroundMaintenance()` (`fixMissingTrackData` + `deletePossibleDuplicates`) fired after `server.listen` in `www.ts`, non-blocking; `deletePossibleDuplicates` locks `longWriteDbLock` around its delete (now concurrent with the polling loop; read-only scan left lock-free) |
+
+- Migrate-before-serve order kept (schema must match before serving). Only the heavy data jobs moved off the startup gate.
+- Result: UI comes up immediately; backfill/dedup run async; a Spotify ban can no longer block startup.
+
 ---
 
 ## Deliberately Skipped

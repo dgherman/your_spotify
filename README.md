@@ -29,6 +29,7 @@ This is `dgherman/your_spotify`, a direct fork of [`Yooooomi/your_spotify`](http
 | Import resilience | Spotify batch endpoints (`/v1/albums`, `/v1/artists`, `/v1/tracks`) used during full-privacy import to reduce 429s | `apps/server/src/tools/apis/spotifyApi.ts`, `apps/server/src/tools/importers/full_privacy.ts` |
 | Import resilience | `/v1/search` path for full-privacy import lookups + summary stats at end of run | `apps/server/src/tools/importers/full_privacy.ts` |
 | Import resilience | Import failure no longer permanently locks user out — surface error and allow retry | `apps/server/src/tools/importers/importer.ts` |
+| Startup | Heavy DB maintenance (`fixMissingTrackData` Spotify backfill + `deletePossibleDuplicates` scan) runs in the background after `server.listen`, not in the blocking `--migrate` gate — a slow backfill or rate-limit ban can't block startup/UI | `apps/server/src/tools/database.ts`, `apps/server/src/bin/www.ts` |
 | Build | `Dockerfile.client.production` + `Dockerfile.server.production` pinned to `pnpm@9` | `Dockerfile.*.production` |
 | Build | `package.json` `onlyBuiltDependencies` allowlist (`core-js`, `unrs-resolver`) — targeted alternative to upstream's blanket `--dangerously-allow-all-builds` flag | `package.json` |
 | CI | `.github/workflows/build.yml` — multi-arch Docker images pushed to GHCR on every push | `.github/workflows/build.yml` |
