@@ -59,6 +59,25 @@ Layer 2 (KEPT, fork):       retryPromise 429 -> SpotifyRateLimitError -> importe
 
 Verified: `pnpm typecheck` clean; `pnpm lint` introduces no new errors (one pre-existing `no-useless-assignment` in `privacy.ts:256` exists on `origin/master`, left untouched).
 
+### 3. Post-deploy hardening of the interceptor (fork-only)
+
+**Found on first deploy:** the as-adopted interceptor froze the server. `fixMissingTrackData` runs as a startup migration inside `connect()` (before `server.listen`), firing ~600 enrichment requests at full speed (the proactive throttle had been removed). Spotify responded with a hard ban — `Retry-After: 70918` (~19.7h). The interceptor's unbounded `waitForSharedRetryAfter()` then `await wait`-ed 19.7h on every request, so the migration never finished and the server never listened — web UI down, re-freezing on every restart until the ban expired.
+
+```
+[info]  Checking database for missing track data...
+[info]  Fixing missing tracks (1HDaEN...,<~600 ids>)
+[debug] Delaying request for 70918000ms due to Retry-After   <- ~19.7h freeze
+```
+
+Two root causes, both from the initial adoption: (a) removing the proactive throttle let bulk work trigger the ban; (b) the interceptor wait was unbounded.
+
+| Fork Commit | Description |
+|-------------|-------------|
+| `68f586b` | Re-add proactive `SPOTIFY_API_DELAY_MS` spacing **inside** the interceptor (replaces `PromiseQueue`); cap any single interceptor wait at `MAX_RETRY_AFTER_WAIT_MS` (60s); only store short Retry-Afters in the shared gate; re-throw long bans so getters swallow, looper cycle-pauses, importers wait the real window |
+
+- `SPOTIFY_API_DELAY_MS` env var **re-instated** (`tools/env.ts`, default 2000ms) — now the proactive spacing knob, enforced in `RetryAfterAwareAxiosClient` rather than the deleted `PromiseQueue`.
+- Verified via numeric simulation of the static decision math: `Retry-After: 70918` → not stored, no in-band retry, next-request block 0ms (spacing only); `Retry-After: 5` → in-band retry, ~6s bounded; back-to-back fresh requests spaced 2s. Max single-request block = spacing + 60s, never hours.
+
 ---
 
 ## Deliberately Skipped

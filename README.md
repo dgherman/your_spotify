@@ -43,7 +43,7 @@ This is `dgherman/your_spotify`, a direct fork of [`Yooooomi/your_spotify`](http
 
 | Area | Upstream | Fork |
 |------|----------|------|
-| Rate-limit client | `RetryAfterAwareAxiosClient` axios interceptor as the *sole* rate-limit mechanism (paces off `Retry-After`, one in-band 429 retry). Dropped `SPOTIFY_API_DELAY_MS` + `PromiseQueue` | Same interceptor adopted (upstream `4a48e06`), but layered **under** the fork's `SpotifyRateLimitError`/`retryPromise` safety net + importer per-item retry + `LOOP_INTERVAL_MS` cadence |
+| Rate-limit client | `RetryAfterAwareAxiosClient` axios interceptor as the *sole* mechanism: paces off `Retry-After` with an **unbounded** wait, one in-band 429 retry. Dropped `SPOTIFY_API_DELAY_MS` + `PromiseQueue` | Same interceptor adopted (upstream `4a48e06`) but hardened: **proactive** `SPOTIFY_API_DELAY_MS` spacing folded into it (replaces `PromiseQueue`, avoids triggering bans), interceptor wait **capped** at 60s (`MAX_RETRY_AFTER_WAIT_MS`) so a multi-hour ban can't freeze the app, and long bans re-thrown to the fork's `SpotifyRateLimitError`/`retryPromise` + importer per-item retry + looper cycle-pause layers |
 
 ---
 
@@ -136,6 +136,7 @@ You can follow the instructions [here](https://github.com/Yooooomi/your_spotify/
 | MONGO_NO_ADMIN_RIGHTS | false | Do not ask for admin right on the Mongo database |
 | PORT                  | 8080 | The port of the server, **do not** modify if you're using docker |
 | FRAME_ANCESTORS       | _not defined_ | Sites allowed to frame the website, comma separated list of URLs (`i-want-a-security-vulnerability-and-want-to-allow-all-frame-ancestors` to allow every website) |
+| SPOTIFY_API_DELAY_MS  | 2000 | Proactive minimum spacing (ms) between Spotify API requests. Prevents bulk work (startup enrichment, imports) from triggering an aggressive rate-limit ban. Enforced inside the retry-after interceptor |
 
 ## Advanced CORS settings
 
