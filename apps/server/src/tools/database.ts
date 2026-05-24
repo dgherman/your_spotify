@@ -128,11 +128,27 @@ export class Database {
         }
       }
     }
-    await deleteInfos([...allToDelete.values()]);
+    // Serialize the only mutation with the polling loop's writes. The scan
+    // above is read-only and intentionally left lock-free.
+    await longWriteDbLock.lock();
+    try {
+      await deleteInfos([...allToDelete.values()]);
+    } finally {
+      longWriteDbLock.unlock();
+    }
   }
 
+  // Runs in the blocking --migrate phase, before schema migrations. Keep
+  // this fast and local: only the mongo feature-compatibility check belongs
+  // here. Heavy, network-bound work (Spotify backfill, dedup scan) must NOT
+  // gate serving — see backgroundMaintenance().
   static async startup() {
     await Database.detectUpgrade();
+  }
+
+  // Heavy, non-schema maintenance. Run after the server is listening so a
+  // slow Spotify backfill or rate-limit ban can never block startup / the UI.
+  static async backgroundMaintenance() {
     await Database.fixMissingTrackData();
     await Database.deletePossibleDuplicates();
   }
