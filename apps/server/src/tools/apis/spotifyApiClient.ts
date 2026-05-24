@@ -7,13 +7,42 @@ import Axios, {
 } from "axios";
 import { wait } from "../misc";
 import { logger } from "../logger";
+import { getWithDefault } from "../env";
 
 type RetryAfterRequestConfig = InternalAxiosRequestConfig & {
 	_retryAfterHandled?: boolean;
 };
 
+/**
+ * Axios client for the Spotify API that, across all instances:
+ *   - paces requests with a proactive minimum spacing (SPOTIFY_API_DELAY_MS)
+ *     so bulk work (startup enrichment, imports) does not trigger an
+ *     aggressive rate-limit ban in the first place;
+ *   - honours short Retry-After headers reactively (shared global gate +
+ *     one in-band retry).
+ *
+ * Long Retry-After windows (a real multi-hour ban) are deliberately NOT
+ * absorbed here: waiting them out in the request interceptor would freeze
+ * every caller — including OAuth and the startup migration — for hours.
+ * Instead the 429 is re-thrown with its headers intact so the existing
+ * fork layers handle it at the right granularity:
+ *   - getters (getTrack/getAlbum/getArtist) swallow it and return undefined
+ *     (data stays missing, retried on the next fixMissingTrackData pass);
+ *   - the looper converts it to SpotifyRateLimitError and pauses the cycle;
+ *   - the importers wait the full Retry-After and retry the item.
+ */
 export class RetryAfterAwareAxiosClient {
+	/** Max time a single request will ever block in this interceptor. */
+	static readonly MAX_RETRY_AFTER_WAIT_MS = 60_000;
+
+	/** Default proactive spacing if SPOTIFY_API_DELAY_MS is unset. */
+	static readonly DEFAULT_SPACING_MS = 2_000;
+
+	/** Shared reactive backoff window (only ever holds short Retry-Afters). */
 	private static sharedRetryAfterUntil = 0;
+
+	/** Shared proactive spacing slot reservation across all instances. */
+	private static nextRequestSlot = 0;
 
 	readonly instance: AxiosInstance;
 
@@ -63,31 +92,52 @@ export class RetryAfterAwareAxiosClient {
 		);
 	}
 
+	/**
+	 * Record a Retry-After only if it is short enough to ride out in-band.
+	 * Long bans are intentionally not stored so they cannot gate (freeze)
+	 * every subsequent request; callers handle those.
+	 */
 	private static registerRetryAfter(delay: number | undefined) {
 		if (!delay || delay <= 0) {
 			return undefined;
 		}
 
-		const retryAfterUntil = Date.now() + delay + 1000;
-		RetryAfterAwareAxiosClient.sharedRetryAfterUntil = Math.max(
-			RetryAfterAwareAxiosClient.sharedRetryAfterUntil,
-			retryAfterUntil,
-		);
+		if (delay <= RetryAfterAwareAxiosClient.MAX_RETRY_AFTER_WAIT_MS) {
+			const retryAfterUntil = Date.now() + delay + 1000;
+			RetryAfterAwareAxiosClient.sharedRetryAfterUntil = Math.max(
+				RetryAfterAwareAxiosClient.sharedRetryAfterUntil,
+				retryAfterUntil,
+			);
+		}
 		return delay;
 	}
 
-	private static async waitForSharedRetryAfter() {
-		const delay =
-			RetryAfterAwareAxiosClient.sharedRetryAfterUntil - Date.now();
+	/**
+	 * Reserve the next proactive spacing slot and wait for it plus any short
+	 * shared backoff. Both contributions are bounded, so this never blocks
+	 * for more than spacing + MAX_RETRY_AFTER_WAIT_MS.
+	 */
+	private static async waitForTurn() {
+		const now = Date.now();
+		const spacing = getWithDefault(
+			"SPOTIFY_API_DELAY_MS",
+			RetryAfterAwareAxiosClient.DEFAULT_SPACING_MS,
+		);
+
+		const slot = Math.max(now, RetryAfterAwareAxiosClient.nextRequestSlot);
+		RetryAfterAwareAxiosClient.nextRequestSlot = slot + spacing;
+
+		const until = Math.max(slot, RetryAfterAwareAxiosClient.sharedRetryAfterUntil);
+		const delay = until - now;
 		if (delay > 0) {
-			logger.debug(`Delaying request for ${delay}ms due to Retry-After`);
+			logger.debug(`Spacing/backoff Spotify request for ${delay}ms`);
 			await wait(delay);
 		}
 	}
 
 	private attachInterceptors() {
 		this.instance.interceptors.request.use(async config => {
-			await RetryAfterAwareAxiosClient.waitForSharedRetryAfter();
+			await RetryAfterAwareAxiosClient.waitForTurn();
 			return config;
 		});
 
@@ -106,14 +156,17 @@ export class RetryAfterAwareAxiosClient {
 				);
 				const config = error.config as RetryAfterRequestConfig | undefined;
 
+				// Only ride out SHORT 429s in-band. Long bans are re-thrown so the
+				// caller layers (getters / looper / importers) handle them.
 				if (
 					error.response?.status === 429 &&
 					retryAfterDelay &&
+					retryAfterDelay <= RetryAfterAwareAxiosClient.MAX_RETRY_AFTER_WAIT_MS &&
 					config &&
 					!config._retryAfterHandled
 				) {
 					config._retryAfterHandled = true;
-					await RetryAfterAwareAxiosClient.waitForSharedRetryAfter();
+					await RetryAfterAwareAxiosClient.waitForTurn();
 					return this.instance.request(config);
 				}
 
