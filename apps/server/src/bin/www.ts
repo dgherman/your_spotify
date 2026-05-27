@@ -5,6 +5,7 @@ import { logger } from "../tools/logger";
 import { checkBlacklistConsistency, connect } from "../database";
 import { get, getWithDefault } from "../tools/env";
 import { fixRunningImportsAtStart } from "../database/queries/importer";
+import { Database } from "../tools/database";
 
 export function startServer() {
   const port = getWithDefault("PORT", 8080);
@@ -55,6 +56,9 @@ export function startServer() {
         );
       }
       dbLoop().catch(logger.error);
+      // Heavy, non-schema maintenance: run in the background after listening
+      // so a slow Spotify backfill / rate-limit ban can't block startup.
+      Database.backgroundMaintenance().catch(logger.error);
     })
     .catch(console.error);
 }
