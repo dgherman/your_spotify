@@ -32,7 +32,9 @@ This is `dgherman/your_spotify`, a direct fork of [`Yooooomi/your_spotify`](http
 | Startup | Heavy DB maintenance (`fixMissingTrackData` Spotify backfill + `deletePossibleDuplicates` scan) runs in the background after `server.listen`, not in the blocking `--migrate` gate — a slow backfill or rate-limit ban can't block startup/UI | `apps/server/src/tools/database.ts`, `apps/server/src/bin/www.ts` |
 | Build | `Dockerfile.client.production` + `Dockerfile.server.production` pinned to `pnpm@9` | `Dockerfile.*.production` |
 | Build | `package.json` `onlyBuiltDependencies` allowlist (`core-js`, `unrs-resolver`) — targeted alternative to upstream's blanket `--dangerously-allow-all-builds` flag | `package.json` |
-| CI | `.github/workflows/build.yml` — multi-arch Docker images pushed to GHCR on every push | `.github/workflows/build.yml` |
+| Client bugfix | Custom-timeframe date dialog (`IntervalSelector` gear) wrapped its preset `MenuItem`s in `MenuList` — upstream renders them bare, which crashes the dialog under `@mui/material` v9 (`MenuListContext is missing`) | `apps/client/src/components/IntervalSelector/RangePicker/RangePicker.tsx` |
+| CI | `.github/workflows/build.yml` — builds `linux/amd64` only (deploy target is amd64; no QEMU emulation), client + server on parallel matrix jobs, GHA layer cache (`type=gha`), pushed to GHCR on every push | `.github/workflows/build.yml` |
+| CI | `release.yml` deleted — upstream's tag-triggered Docker Hub release flow can't run in the fork (no `DOCKER_*` secrets, wrong namespace); `build.yml` already publishes GHCR images | — |
 
 ### Upstream has (fork deliberately skips)
 
