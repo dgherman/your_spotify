@@ -5,7 +5,7 @@ import {
   DateCalendar,
   PickerDayProps,
 } from "@mui/x-date-pickers";
-import { MenuItem } from "@mui/material";
+import { MenuItem, MenuList } from "@mui/material";
 import clsx from "clsx";
 import {
   startOfDay,
@@ -212,7 +212,7 @@ export default function RangePicker({ value, onChange }: RangePickerProps) {
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns}>
       <div className={s.panel}>
-        <div className={s.presets}>
+        <MenuList className={s.presets} disablePadding>
           {presets.map(preset => (
             <MenuItem
               key={preset.label}
@@ -220,7 +220,7 @@ export default function RangePicker({ value, onChange }: RangePickerProps) {
               {preset.label}
             </MenuItem>
           ))}
-        </div>
+        </MenuList>
         <DateCalendar
           classes={{ root: s.calendarRoot }}
           value={null}
