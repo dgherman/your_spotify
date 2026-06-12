@@ -8,6 +8,7 @@ import { Spotify } from "../oauth/Provider";
 import { SpotifyAlbum } from "../../database/schemas/album";
 import { SpotifyArtist } from "../../database/schemas/artist";
 import { RetryAfterAwareAxiosClient } from "./spotifyApiClient";
+import { isServerError } from "./retryPolicy";
 
 interface SpotifyMe {
 	id: string;
@@ -138,6 +139,15 @@ export class SpotifyAPI {
 					);
 					return undefined;
 				}
+				// Backstop: in-band retries (spotifyApiClient) are exhausted by
+				// now. A lingering 5xx must not abort an import — keep the track
+				// missing so the next fixMissingTrackData pass retries it.
+				if (isServerError(status)) {
+					logger.warn(
+						`getTrack ${id} returned ${status} after retries, treating as missing`,
+					);
+					return undefined;
+				}
 			}
 			throw e;
 		}
@@ -169,6 +179,12 @@ export class SpotifyAPI {
 					);
 					return undefined;
 				}
+				if (isServerError(status)) {
+					logger.warn(
+						`getAlbum ${id} returned ${status} after retries, treating as missing`,
+					);
+					return undefined;
+				}
 			}
 			throw e;
 		}
@@ -197,6 +213,12 @@ export class SpotifyAPI {
 				if (status === 403 || status === 429) {
 					logger.warn(
 						`getArtist ${id} returned ${status}, treating as missing`,
+					);
+					return undefined;
+				}
+				if (isServerError(status)) {
+					logger.warn(
+						`getArtist ${id} returned ${status} after retries, treating as missing`,
 					);
 					return undefined;
 				}

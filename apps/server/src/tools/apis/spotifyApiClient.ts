@@ -8,9 +8,11 @@ import Axios, {
 import { wait } from "../misc";
 import { logger } from "../logger";
 import { getWithDefault } from "../env";
+import { isRetryableServerError, transientRetryBackoffMs } from "./retryPolicy";
 
 type RetryAfterRequestConfig = InternalAxiosRequestConfig & {
 	_retryAfterHandled?: boolean;
+	_serverErrorRetries?: number;
 };
 
 /**
@@ -34,6 +36,9 @@ type RetryAfterRequestConfig = InternalAxiosRequestConfig & {
 export class RetryAfterAwareAxiosClient {
 	/** Max time a single request will ever block in this interceptor. */
 	static readonly MAX_RETRY_AFTER_WAIT_MS = 60_000;
+
+	/** In-band retries for transient gateway errors (502/503/504). */
+	static readonly MAX_SERVER_ERROR_RETRIES = 3;
 
 	/** Default proactive spacing if SPOTIFY_API_DELAY_MS is unset. */
 	static readonly DEFAULT_SPACING_MS = 2_000;
@@ -168,6 +173,25 @@ export class RetryAfterAwareAxiosClient {
 					config._retryAfterHandled = true;
 					await RetryAfterAwareAxiosClient.waitForTurn();
 					return this.instance.request(config);
+				}
+
+				// Transient gateway errors (502/503/504) are upstream blips, not
+				// rate limits. Ride them out in-band with bounded exponential
+				// backoff so a single hiccup mid-import does not abort the run.
+				if (isRetryableServerError(error.response?.status) && config) {
+					const attempt = config._serverErrorRetries ?? 0;
+					if (
+						attempt < RetryAfterAwareAxiosClient.MAX_SERVER_ERROR_RETRIES
+					) {
+						config._serverErrorRetries = attempt + 1;
+						const backoff = transientRetryBackoffMs(attempt);
+						logger.warn(
+							`Spotify request failed with ${error.response?.status}, retrying ${attempt + 1}/${RetryAfterAwareAxiosClient.MAX_SERVER_ERROR_RETRIES} in ${backoff}ms`,
+						);
+						await wait(backoff);
+						await RetryAfterAwareAxiosClient.waitForTurn();
+						return this.instance.request(config);
+					}
 				}
 
 				throw error;

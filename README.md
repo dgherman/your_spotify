@@ -25,7 +25,7 @@ This is `dgherman/your_spotify`, a direct fork of [`Yooooomi/your_spotify`](http
 | Rate limiting | `SpotifyRateLimitError` + retry-after parsing in `retryPromise`; bubbles up on 429 as an outer safety net layered over the shared interceptor (unbounded per-item retry for sustained limiting) | `apps/server/src/tools/misc.ts` |
 | Rate limiting | Polling pauses for retry-after + 60s buffer when Spotify returns 429 | `apps/server/src/spotify/looper.ts` |
 | Rate limiting | Importers (`privacy`, `full_privacy`) catch `SpotifyRateLimitError` and retry the item across rate-limit windows — survives multi-hour limited imports | `apps/server/src/tools/importers/privacy.ts`, `apps/server/src/tools/importers/full_privacy.ts` |
-| Import resilience | 403/404/429 tolerance in singular and batch Spotify getters — skip failing items instead of failing the whole import | `apps/server/src/tools/apis/spotifyApi.ts` |
+| Import resilience | 403/404/429 + transient 5xx tolerance in singular and batch Spotify getters — skip failing items instead of failing the whole import. 5xx is a backstop after the interceptor's in-band retries are exhausted | `apps/server/src/tools/apis/spotifyApi.ts`, `apps/server/src/tools/apis/retryPolicy.ts` |
 | Import resilience | Spotify batch endpoints (`/v1/albums`, `/v1/artists`, `/v1/tracks`) used during full-privacy import to reduce 429s | `apps/server/src/tools/apis/spotifyApi.ts`, `apps/server/src/tools/importers/full_privacy.ts` |
 | Import resilience | `/v1/search` path for full-privacy import lookups + summary stats at end of run | `apps/server/src/tools/importers/full_privacy.ts` |
 | Import resilience | Import failure no longer permanently locks user out — surface error and allow retry | `apps/server/src/tools/importers/importer.ts` |
@@ -46,7 +46,7 @@ This is `dgherman/your_spotify`, a direct fork of [`Yooooomi/your_spotify`](http
 
 | Area | Upstream | Fork |
 |------|----------|------|
-| Rate-limit client | `RetryAfterAwareAxiosClient` axios interceptor as the *sole* mechanism: paces off `Retry-After` with an **unbounded** wait, one in-band 429 retry. Dropped `SPOTIFY_API_DELAY_MS` + `PromiseQueue` | Same interceptor adopted (upstream `4a48e06`) but hardened: **proactive** `SPOTIFY_API_DELAY_MS` spacing folded into it (replaces `PromiseQueue`, avoids triggering bans), interceptor wait **capped** at 60s (`MAX_RETRY_AFTER_WAIT_MS`) so a multi-hour ban can't freeze the app, and long bans re-thrown to the fork's `SpotifyRateLimitError`/`retryPromise` + importer per-item retry + looper cycle-pause layers |
+| Rate-limit client | `RetryAfterAwareAxiosClient` axios interceptor as the *sole* mechanism: paces off `Retry-After` with an **unbounded** wait, one in-band 429 retry. Dropped `SPOTIFY_API_DELAY_MS` + `PromiseQueue` | Same interceptor adopted (upstream `4a48e06`) but hardened: **proactive** `SPOTIFY_API_DELAY_MS` spacing folded into it (replaces `PromiseQueue`, avoids triggering bans), interceptor wait **capped** at 60s (`MAX_RETRY_AFTER_WAIT_MS`) so a multi-hour ban can't freeze the app, and long bans re-thrown to the fork's `SpotifyRateLimitError`/`retryPromise` + importer per-item retry + looper cycle-pause layers. Also retries **transient gateway 5xx** (502/503/504) in-band with bounded exponential backoff (`MAX_SERVER_ERROR_RETRIES`, `retryPolicy.ts`) — upstream re-throws 5xx, which aborts the whole import on a single upstream blip |
 
 ---
 

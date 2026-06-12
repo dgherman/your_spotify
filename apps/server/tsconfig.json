@@ -2,5 +2,10 @@
   "extends": "@your_spotify/dev/tsconfig.json",
   "compilerOptions": {
     "outDir": "lib",
-  }
+  },
+  // *.test.ts files run via `node --test` (native type stripping) and use
+  // explicit .ts import specifiers, which tsc rejects under bundler
+  // resolution. They are not part of the production bundle (rsbuild entry is
+  // index.ts), so keep them out of the typecheck.
+  "exclude": ["**/*.test.ts"]
 }
